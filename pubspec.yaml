@@ -41,6 +41,9 @@ dependencies:
   # Permissions & Device Management
   permission_handler: ^11.0.1
   
+  # WebView for workout integration
+  webview_flutter: ^4.4.2
+  
   # Data Storage
   shared_preferences: ^2.2.2
 
