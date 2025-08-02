@@ -12,6 +12,8 @@ class AppUsageInfo {
   final DateTime lastTimeStamp;
   final int usageLimit; // in minutes
   final bool isBlocked;
+  final int requiredWorkoutReps;
+  final DateTime? lastWorkoutCompletion;
 
   AppUsageInfo({
     required this.packageName,
@@ -21,12 +23,32 @@ class AppUsageInfo {
     required this.lastTimeStamp,
     required this.usageLimit,
     required this.isBlocked,
+    this.requiredWorkoutReps = 10,
+    this.lastWorkoutCompletion,
   });
 
   double get usageInMinutes => totalTimeInForeground / (1000 * 60);
   double get usageInHours => usageInMinutes / 60;
   bool get isLimitExceeded => usageInMinutes > usageLimit;
   double get usagePercentage => usageLimit > 0 ? (usageInMinutes / usageLimit) * 100 : 0;
+  bool get needsWorkout => isLimitExceeded && !hasCompletedWorkoutToday;
+  
+  bool get hasCompletedWorkoutToday {
+    if (lastWorkoutCompletion == null) return false;
+    final today = DateTime.now();
+    final workoutDate = lastWorkoutCompletion!;
+    return workoutDate.year == today.year &&
+           workoutDate.month == today.month &&
+           workoutDate.day == today.day;
+  }
+  
+  int get workoutRepsForCurrentUsage {
+    if (!isLimitExceeded) return 0;
+    // Calculate reps based on how much the limit is exceeded
+    double excessMinutes = usageInMinutes - usageLimit;
+    // Base reps + 2 reps for every 15 minutes over limit
+    return requiredWorkoutReps + ((excessMinutes / 15).ceil() * 2);
+  }
 }
 
 class AppUsageService extends ChangeNotifier {
@@ -120,8 +142,9 @@ class AppUsageService extends ChangeNotifier {
           );
         }
 
-        // Get stored usage limit
+        // Get stored usage limit and workout data
         int usageLimit = await _getUsageLimit(packageName);
+        DateTime? lastWorkout = await _getLastWorkoutCompletion(packageName);
         
         AppUsageInfo appInfo = AppUsageInfo(
           packageName: packageName,
@@ -131,6 +154,7 @@ class AppUsageService extends ChangeNotifier {
           lastTimeStamp: DateTime.fromMillisecondsSinceEpoch(int.tryParse(appUsage.lastTimeStamp ?? '0') ?? 0),
           usageLimit: usageLimit,
           isBlocked: false, // Will be updated based on usage
+          lastWorkoutCompletion: lastWorkout,
         );
 
         updatedApps.add(appInfo);
@@ -218,6 +242,82 @@ class AppUsageService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Mark workout as completed for a specific app
+  Future<void> markWorkoutCompleted(String packageName) async {
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+    DateTime now = DateTime.now();
+    await prefs.setString('workout_completion_$packageName', now.toIso8601String());
+    
+    // Update the app info in the list
+    int index = _trackedApps.indexWhere((app) => app.packageName == packageName);
+    if (index != -1) {
+      AppUsageInfo oldApp = _trackedApps[index];
+      _trackedApps[index] = AppUsageInfo(
+        packageName: oldApp.packageName,
+        appName: oldApp.appName,
+        totalTimeInForeground: oldApp.totalTimeInForeground,
+        firstTimeStamp: oldApp.firstTimeStamp,
+        lastTimeStamp: oldApp.lastTimeStamp,
+        usageLimit: oldApp.usageLimit,
+        isBlocked: oldApp.isBlocked,
+        lastWorkoutCompletion: now,
+      );
+      notifyListeners();
+    }
+  }
+
+  /// Get last workout completion time for a specific app
+  Future<DateTime?> _getLastWorkoutCompletion(String packageName) async {
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+    String? completionString = prefs.getString('workout_completion_$packageName');
+    if (completionString != null) {
+      try {
+        return DateTime.parse(completionString);
+      } catch (e) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /// Check if a specific app needs workout to unlock
+  bool doesAppNeedWorkout(String packageName) {
+    try {
+      AppUsageInfo app = _trackedApps.firstWhere(
+        (app) => app.packageName == packageName,
+      );
+      return app.needsWorkout;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /// Get apps that need workout to unlock
+  List<AppUsageInfo> getAppsNeedingWorkout() {
+    return _trackedApps.where((app) => app.needsWorkout).toList();
+  }
+
+  /// Calculate required workout reps for an app
+  int getRequiredRepsForApp(String packageName) {
+    try {
+      AppUsageInfo app = _trackedApps.firstWhere(
+        (app) => app.packageName == packageName,
+      );
+      return app.workoutRepsForCurrentUsage;
+    } catch (e) {
+      return 10; // Default reps
+    }
+  }
+
+  /// Reset all workout completions (for testing)
+  Future<void> resetWorkoutCompletions() async {
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+    for (String packageName in _defaultTrackedApps.keys) {
+      await prefs.remove('workout_completion_$packageName');
+    }
+    await updateUsageStats();
+  }
+
   /// Get usage stats for the last 7 days
   Future<Map<DateTime, List<AppUsageInfo>>> getWeeklyUsageStats() async {
     if (!_isPermissionGranted) return {};
@@ -251,6 +351,7 @@ class AppUsageService extends ChangeNotifier {
           }
 
           int usageLimit = await _getUsageLimit(packageName);
+          DateTime? lastWorkout = await _getLastWorkoutCompletion(packageName);
           
           AppUsageInfo appInfo = AppUsageInfo(
             packageName: packageName,
@@ -260,6 +361,7 @@ class AppUsageService extends ChangeNotifier {
             lastTimeStamp: DateTime.fromMillisecondsSinceEpoch(int.tryParse(appUsage.lastTimeStamp ?? '0') ?? 0),
             usageLimit: usageLimit,
             isBlocked: false,
+            lastWorkoutCompletion: lastWorkout,
           );
 
           dayStats.add(appInfo);
