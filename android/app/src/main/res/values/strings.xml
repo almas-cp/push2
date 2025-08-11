@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Push2</string>
+    <string name="accessibility_service_description">
+        This service monitors which app is currently in the foreground to enforce usage limits and show workout overlays when limits are exceeded. 
+        It only detects app switches and does not read content or personal information.
+    </string>
+</resources>
